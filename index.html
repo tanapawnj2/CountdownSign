@@ -1,13 +1,17 @@
 <!DOCTYPE html>
 <html lang="th"><head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ป้ายจับเวลา"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b0f14">
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" href="icon-192.png">
 <title>ป้ายจับเวลา</title>
 <style>
 *{box-sizing:border-box;margin:0}
 html,body{height:100%}
-body{--bg:#0b0f14;--fg:#fff;background:var(--bg);color:var(--fg);font-family:"Leelawadee UI","Noto Sans Thai",Tahoma,sans-serif;display:flex;flex-direction:column;overflow:hidden}
-#sign{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+body{--bg:#0b0f14;--fg:#fff;background:var(--bg);color:var(--fg);font-family:"Leelawadee UI","Noto Sans Thai",Tahoma,sans-serif;display:flex;flex-direction:column;overflow:hidden;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-text-size-adjust:100%}
+#sign{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
 #time{font-family:Arial,Helvetica,sans-serif;font-weight:700;font-variant-numeric:tabular-nums;line-height:1;white-space:nowrap}
 #status{font-size:clamp(20px,5vmin,64px);font-weight:700;margin-bottom:2vmin;min-height:1.5em}
 /* กะพริบ 1 รอบต่อวินาที สลับพื้นหลัง ตัวเลขจึงอ่านได้ตลอด */
@@ -16,16 +20,17 @@ body.over{animation:over 1s steps(1) infinite}
 body.paused{animation-play-state:paused}
 @keyframes warn{0%{background:#ffb000;color:#000}50%{background:#0b0f14;color:#ffb000}}
 @keyframes over{0%{background:#d40000;color:#fff}50%{background:#ffe000;color:#000}}
-#panel{background:#161c24;color:#fff;padding:12px 16px;display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:center;border-top:1px solid #333d49}
+#panel{background:#161c24;color:#fff;padding:12px 16px calc(12px + env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:center;border-top:1px solid #333d49}
 body.idle #panel{display:none} body.idle{cursor:none}
 fieldset{border:0;padding:0;min-width:0} legend{font-size:14px;margin-bottom:4px;color:#c3ccd6}
 .t{display:flex;gap:6px;align-items:center;font-size:14px}
-input{width:62px;font:700 20px Arial,sans-serif;text-align:center;padding:7px 4px;background:#0b0f14;color:#fff;border:1px solid #4a5665;border-radius:6px}
+input{-webkit-user-select:text;user-select:text;width:62px;font:700 20px Arial,sans-serif;text-align:center;padding:7px 4px;background:#0b0f14;color:#fff;border:1px solid #4a5665;border-radius:6px}
 input:disabled{opacity:.5}
 .btns{display:flex;flex-wrap:wrap;gap:8px}
 button{font:600 16px inherit;font-family:inherit;padding:10px 16px;border-radius:6px;border:1px solid #4a5665;background:#232c37;color:#fff}
 button:hover{background:#303b48} #go{background:#1b7f3b;border-color:#1b7f3b;min-width:104px} button:disabled{opacity:.45;cursor:default}
 :focus-visible{outline:3px solid #6cb6ff;outline-offset:2px}
+@media (pointer:coarse){button{min-height:48px} input{min-height:48px;width:68px}}
 #msg{flex-basis:100%;text-align:center;font-size:13px;color:#c3ccd6}
 </style></head>
 <body>
@@ -41,7 +46,8 @@ button:hover{background:#303b48} #go{background:#1b7f3b;border-color:#1b7f3b;min
 <script>
 const $ = id => document.getElementById(id), KEY = 'countdown-sign', F = ['h', 'm', 's', 'wm', 'ws'];
 // left = เวลาที่เหลือ (ms) ตอนหยุด, end = เวลานาฬิกาที่จะครบ ตอนกำลังเดิน
-let st = { h: 0, m: 5, s: 0, wm: 1, ws: 0, started: false, end: null, left: 0 }, lock = null, idleT;
+let st = { h: 0, m: 5, s: 0, wm: 1, ws: 0, started: false, end: null, left: 0 }, lock = null, noWake = false, shownAt = 0, idleT;
+const touch = matchMedia('(pointer:coarse)').matches, standalone = navigator.standalone === true || matchMedia('(display-mode:standalone)').matches;
 try { Object.assign(st, JSON.parse(localStorage.getItem(KEY))); } catch (e) {}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} };
 const total = () => (st.h * 3600 + st.m * 60 + st.s) * 1000, warnAt = () => (st.wm * 60 + st.ws) * 1000;
@@ -61,13 +67,19 @@ function draw() {
   setText($('go'), running() ? 'หยุด' : st.started ? 'เดินต่อ' : 'เริ่ม');
   $('go').disabled = !st.started && !total(); $('minus').disabled = $('plus').disabled = !st.started;
   F.forEach(f => $(f).disabled = st.started);
-  setText($('msg'), !st.started && !total() ? 'ใส่เวลาก่อนเริ่ม' : !st.started && warnAt() >= total() ? 'เวลาเตือนยาวกว่าหรือเท่ากับเวลาทั้งหมด ป้ายจะกระพริบตั้งแต่เริ่ม' : 'Spacebar = เริ่ม/หยุด   R = ตั้งใหม่   F = เต็มจอ');
+  setText($('msg'), !st.started && !total() ? 'ใส่เวลาก่อนเริ่ม' : !st.started && warnAt() >= total() ? 'เวลาเตือนยาวกว่าหรือเท่ากับเวลาทั้งหมด ป้ายจะกระพริบตั้งแต่เริ่ม' : noWake && running() ? 'เครื่องนี้กันจอดับเองไม่ได้ ให้ตั้งล็อกอัตโนมัติ (Auto-Lock) เป็นไม่เลย' : touch ? 'แตะป้ายเพื่อเรียกแถบปุ่มกลับมา' : 'Spacebar = เริ่ม/หยุด   R = ตั้งใหม่   F = เต็มจอ');
 }
 function size() {
   const e = $('time'), b = $('sign').getBoundingClientRect(); e.style.fontSize = '100px';
   e.style.fontSize = Math.max(24, Math.min(b.width * .94 / e.offsetWidth * 100, (b.height - $('status').offsetHeight) * .85)) + 'px';
 }
-async function wake() { try { if (running() && !document.hidden) lock = await navigator.wakeLock.request('screen'); else if (lock) { await lock.release(); lock = null; } } catch (e) {} }
+// กันจอดับตอนเวลาเดิน
+async function wake() {
+  try {
+    if (running() && !document.hidden) { if (!lock || lock.released) lock = await navigator.wakeLock.request('screen'); noWake = false; if (!running()) wake(); }
+    else if (lock) { const l = lock; lock = null; await l.release(); }
+  } catch (e) { noWake = !document.hidden; }
+}
 function toggle() {
   if (!st.started && !total()) return;
   if (running()) { st.left = remain(); st.end = null; }
@@ -76,10 +88,15 @@ function toggle() {
 }
 function reset() { st.started = false; st.end = null; st.left = 0; save(); draw(); wake(); stir(); }
 function add(ms) { if (!st.started) return; if (running()) st.end += ms; else st.left += ms; save(); draw(); }
-function full() { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {}); }
+const root = document.documentElement, enterFull = root.requestFullscreen || root.webkitRequestFullscreen;
+function full() {
+  if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+  else if (enterFull) { const p = enterFull.call(root); if (p) p.catch(() => {}); }
+}
+if (!enterFull || standalone) $('full').hidden = true;   // เปิดจากไอคอนหน้าโฮมเต็มจออยู่แล้ว
 // ซ่อนแถบปุ่มเมื่อเวลากำลังเดินและไม่มีการขยับเมาส์ 3 วินาที
 function stir() {
-  const was = document.body.classList.contains('idle'); document.body.classList.remove('idle'); if (was) size();
+  const was = document.body.classList.contains('idle'); document.body.classList.remove('idle'); if (was) { shownAt = Date.now(); size(); }
   clearTimeout(idleT); idleT = setTimeout(() => { if (running()) { document.activeElement?.blur(); document.body.classList.add('idle'); size(); } }, 3000);
 }
 F.forEach(f => { $(f).value = st[f];
@@ -91,8 +108,11 @@ addEventListener('keydown', e => {
   if (e.code === 'Space') { e.preventDefault(); if (e.target.tagName === 'BUTTON') e.target.blur(); toggle(); }
   else if (e.code === 'KeyR') reset(); else if (e.code === 'KeyF') full();
 });
+// แตะเพื่อเรียกแถบปุ่ม ต้องไม่ไปโดนปุ่มที่เพิ่งโผล่ขึ้นมาใต้นิ้ว
+addEventListener('click', e => { if (Date.now() - shownAt < 500 && e.detail) { e.preventDefault(); e.stopPropagation(); } }, true);
 addEventListener('pointermove', stir); addEventListener('pointerdown', stir);
 addEventListener('resize', size); document.addEventListener('visibilitychange', () => { draw(); wake(); });
 draw(); size(); wake(); stir(); setInterval(draw, 100);
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body></html>
