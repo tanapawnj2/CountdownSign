@@ -9,7 +9,7 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 [assembly: AssemblyTitle("ป้ายจับเวลา")]
 [assembly: AssemblyProduct("ป้ายจับเวลา")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
 
 // ตัวจับเวลา: นับจากนาฬิกาจริง จึงไม่คลาดแม้หน้าจอวาดช้า และเดินต่อเป็นค่าติดลบเมื่อหมดเวลา
 class Countdown {
@@ -36,6 +36,15 @@ class Countdown {
 
 // แถบปุ่ม: ปล่อยให้ขอบหน้าต่างรับเมาส์แทน จะได้ลากขอบย่อขยายได้
 class Bar : FlowLayoutPanel { protected override void WndProc(ref Message m) { if (!MainForm.PassEdge(this, ref m)) base.WndProc(ref m); } }
+
+// ปุ่มที่ยังกดไม่ได้ให้ตัวหนังสือเป็นสีเทาอ่านออก (ของเดิมของ Windows เป็นสีดำ กลืนกับพื้น)
+class DarkButton : Button {
+    protected override void OnPaint(PaintEventArgs e) {
+        base.OnPaint(e); if (Enabled) return;
+        using (var b = new SolidBrush(BackColor)) e.Graphics.FillRectangle(b, 2, 2, Width - 4, Height - 4);
+        TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, Color.FromArgb(125, 136, 150), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+    }
+}
 
 class Sign : Control {
     protected override void WndProc(ref Message m) { if (!MainForm.PassEdge(this, ref m)) base.WndProc(ref m); }
@@ -72,7 +81,7 @@ class MainForm : Form {
     readonly Button go, reset, minus, plus, full; readonly CheckBox topMost; readonly Label msg, close, min;
     readonly Timer tick = new Timer { Interval = 50 };
     public string SettingsFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CountdownSign", "settings.txt");
-    Point lastPos; int lastMove = Environment.TickCount; bool isFull, cursorHidden; Rectangle oldBounds; Size savedSize;
+    Point lastPos; int lastMove = Environment.TickCount; bool isFull, cursorHidden; Rectangle oldBounds; Rectangle saved;
 
     public MainForm(string settings = null) {
         if (settings != null) SettingsFile = settings;
@@ -113,6 +122,8 @@ class MainForm : Form {
         m.Result = (IntPtr)(-1); return true;
     }
     protected override void WndProc(ref Message m) {
+        if (m.Msg == 0x231) dragSign = S.Height;                      // เริ่มลากขอบหรือย้าย
+        if (m.Msg == 0x214) { Sizing(ref m); return; }                // กำลังลากขอบ
         if (m.Msg == 0x84) { int e = Edge(ScreenPoint(m)); if (e != 0) { m.Result = (IntPtr)e; return; } }
         base.WndProc(ref m);
     }
@@ -120,19 +131,20 @@ class MainForm : Form {
     Label Label(string t, int right = 6) { var l = new Label { Text = t, AutoSize = true, Margin = new Padding(3, 9, right, 0) }; P.Controls.Add(l); return l; }
     NumericUpDown Num(int max, string name) {
         var n = new NumericUpDown { Maximum = max, Width = 66, Font = new Font("Arial", 14, FontStyle.Bold), TextAlign = HorizontalAlignment.Center, BackColor = Dark, ForeColor = Color.White, BorderStyle = BorderStyle.FixedSingle, AccessibleName = name, Margin = new Padding(3, 4, 3, 4) };
-        n.Enter += (o, e) => n.Select(0, n.Text.Length); P.Controls.Add(n); return n;
+        n.Enter += (o, e) => n.Select(0, n.Text.Length); n.Leave += (o, e) => Fill(n); P.Controls.Add(n); return n;
     }
     Button Button(string t, Action a) {
-        var b = new Button { Text = t, AutoSize = true, MinimumSize = new Size(92, 38), FlatStyle = FlatStyle.Flat, BackColor = Btn, ForeColor = Color.White, Margin = new Padding(3, 4, 5, 4) };
+        var b = new DarkButton { Text = t, AutoSize = true, MinimumSize = new Size(92, 38), FlatStyle = FlatStyle.Flat, BackColor = Btn, ForeColor = Color.White, Margin = new Padding(3, 4, 5, 4) };
         b.FlatAppearance.BorderColor = Line; b.Click += (o, e) => a(); P.Controls.Add(b); return b;
     }
     void Read() { C.Total = new TimeSpan((int)H.Value, (int)M.Value, (int)Sec.Value); C.WarnAt = TimeSpan.FromSeconds((double)(WM.Value * 60 + WS.Value)); }
-    // อ่าน Value ก่อน เพื่อให้ตัวเลขที่พิมพ์ค้างอยู่ในช่องถูกใช้ด้วย
-    public void Toggle() { if (!C.Started) { foreach (var n in Nums) { if (n.Text == "") n.Text = "0"; } Read(); SaveSettings(); } C.Toggle(); lastMove = Environment.TickCount; Tick(); }
+    // ลบเลขจนช่องว่างแล้วไปทำอย่างอื่น ให้เลขเดิมกลับมา ไม่ปล่อยช่องว่างไว้
+    static void Fill(NumericUpDown n) { decimal v = n.Value; if (n.Text.Trim() == "") n.Text = v.ToString(); }
+    public void Toggle() { if (!C.Started) { foreach (var n in Nums) Fill(n); Read(); SaveSettings(); } C.Toggle(); lastMove = Environment.TickCount; Tick(); }
     public void Tick() {
         bool over = C.Over, warn = C.Warn, odd = C.Running && Environment.TickCount / 500 % 2 != 0;   // กะพริบ 1 รอบต่อวินาที หยุดชั่วคราวแล้วค้างสีไว้
         Color bg = over ? (odd ? Yellow : Red) : warn ? (odd ? Dark : Amber) : Dark, fg = over ? (odd ? Color.Black : Color.White) : warn ? (odd ? Amber : Color.Black) : Color.White;
-        string st = (over ? "หมดเวลา" : warn ? "ใกล้หมดเวลา" : C.Started ? "เหลือเวลา" : "พร้อมเริ่ม") + (C.Started && !C.Running ? " (หยุดชั่วคราว)" : ""), t = C.Text;
+        string st = (!C.Started && C.Total <= TimeSpan.Zero ? "ใส่เวลาก่อนเริ่ม" : over ? "หมดเวลา" : warn ? "ใกล้หมดเวลา" : C.Started ? "เหลือเวลา" : "พร้อมเริ่ม") + (C.Started && !C.Running ? " (หยุดชั่วคราว)" : ""), t = C.Text;
         if (S.Time != t || S.Status != st || S.BackColor != bg) { S.Time = t; S.Status = st; S.BackColor = bg; S.ForeColor = fg; S.Invalidate(); }
         Set(go, C.Running ? "หยุด" : C.Started ? "เดินต่อ" : "เริ่ม"); go.Enabled = C.Started || C.Total > TimeSpan.Zero; minus.Enabled = plus.Enabled = C.Started; Set(full, isFull ? "ออกจากเต็มจอ" : "เต็มจอ");
         foreach (var n in Nums) if (n.Enabled == C.Started) n.Enabled = !C.Started;
@@ -140,27 +152,59 @@ class MainForm : Form {
         SetThreadExecutionState(C.Running ? 0x80000003u : 0x80000000u);   // กันจอดับระหว่างจับเวลา
         // ซ่อนแถบปุ่มเมื่อเมาส์ไม่ขยับบนป้าย 3 วินาที ใช้เมาส์บนจออื่นไม่ทำให้แถบโผล่
         Point pos = Cursor.Position; if (pos != lastPos) { lastPos = pos; if (Bounds.Contains(pos)) lastMove = Environment.TickCount; }
-        bool hide = C.Running && Environment.TickCount - lastMove > 3000, panel = !hide && (isFull || !Small); if (P.Visible != panel) P.Visible = panel; bool corner = !hide && ClientSize.Width >= 300 * DeviceDpi / 96; if (close.Visible != corner) close.Visible = min.Visible = corner; if (close.ForeColor != fg) close.ForeColor = min.ForeColor = fg;
+        // แถบตั้งค่าซ่อนเฉพาะตอนเต็มจอ ในหน้าต่างปกติต้องอยู่ตลอด ไม่งั้นตัวป้ายจะยืดลงไปแทนที่ แล้วตัวเลขตกขอบจอเมื่อวางป้ายชิดล่าง
+        bool idle = C.Running && Environment.TickCount - lastMove > 3000, hide = idle && isFull, corner = !idle && ClientSize.Width >= 300 * DeviceDpi / 96;
+        if (P.Visible == hide) P.Visible = !hide; if (close.Visible != corner) close.Visible = min.Visible = corner; if (close.ForeColor != fg) close.ForeColor = min.ForeColor = fg;
         if (hide != cursorHidden) { cursorHidden = hide; if (hide) Cursor.Hide(); else Cursor.Show(); }
     }
     static void Set(Control c, string t) { if (c.Text != t) c.Text = t; }
-    // หน้าต่างเล็กเกินกว่าจะวางปุ่ม ให้เหลือแต่ตัวเลข
-    bool Small { get { return ClientSize.Width < 480 * DeviceDpi / 96 || ClientSize.Height < 360 * DeviceDpi / 96; } }
-    // ย่อขยายหน้าต่างโดยคงสัดส่วนและจุดกึ่งกลาง ไม่เล็กกว่าขั้นต่ำและไม่เกินจอ
+    const int MinSign = 60;   // ความสูงต่ำสุดของตัวป้าย ไม่นับแถบตั้งค่า
+    bool compact;
+    // หน้าต่างแคบให้แถบตั้งค่าใช้ตัวหนังสือและปุ่มเล็กลง
+    void Compact(int width) {
+        bool c = width < 760 * DeviceDpi / 96; if (c == compact) return; compact = c; float k = DeviceDpi / 96f; P.SuspendLayout();
+        P.Font = new Font("Leelawadee UI", c ? 8.5f : 11); P.Padding = new Padding((int)((c ? 8 : 10) * k), (int)(6 * k), (int)(8 * k), (int)(8 * k)); msg.Visible = !c;
+        foreach (var n in Nums) { n.Font = new Font("Arial", c ? 10 : 14, FontStyle.Bold); n.Width = (int)((c ? 46 : 66) * k); n.Margin = new Padding(2, c ? 2 : 4, 2, c ? 2 : 4); }
+        foreach (Control x in P.Controls) {
+            if (x is Button) { x.MinimumSize = new Size((int)((c ? 58 : 92) * k), (int)((c ? 27 : 38) * k)); x.Size = x.MinimumSize; x.Margin = new Padding(2, c ? 2 : 4, c ? 2 : 5, c ? 2 : 4); }
+            else if (x is Label && x != msg) x.Margin = new Padding(c ? 1 : 3, c ? 6 : 9, c ? 1 : 6, 0);
+        }
+        topMost.Margin = new Padding(c ? 3 : 8, c ? 6 : 11, c ? 2 : 14, 0); P.ResumeLayout(true);
+    }
+    int PanelHeight(int width) { Compact(width); return P.GetPreferredSize(new Size(width, 0)).Height; }
+    // ย่อขยายเฉพาะตัวป้ายโดยคงสัดส่วน แถบตั้งค่าต่ออยู่ข้างล่างเสมอ
+    // ถ้าวางให้ขอบจอบังแถบตั้งค่าไว้ จะตรึงขอบล่างของป้ายกับขอบจอด้านที่ชิดอยู่ ตัวเลขจึงไม่ตกจอ
     public void Zoom(double k) {
         if (isFull) return;
         if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
-        Rectangle a = Screen.FromControl(this).WorkingArea, b = Bounds;
-        if (k > 1) k = Math.Max(1, Math.Min(k, Math.Min((double)a.Width / b.Width, (double)a.Height / b.Height)));
-        else k = Math.Min(1, Math.Max(k, Math.Max((double)MinimumSize.Width / b.Width, (double)MinimumSize.Height / b.Height)));
-        int w = (int)Math.Round(b.Width * k), h = (int)Math.Round(b.Height * k), x = b.X + (b.Width - w) / 2, y = b.Y + (b.Height - h) / 2;
-        Bounds = new Rectangle(Math.Max(a.Left, Math.Min(x, a.Right - w)), Math.Max(a.Top, Math.Min(y, a.Bottom - h)), w, h); Tick();
+        Rectangle a = Screen.FromControl(this).WorkingArea, b = Bounds; int sh = S.Height, near = 24 * DeviceDpi / 96;
+        if (k > 1) k = Math.Max(1, Math.Min(k, Math.Min((double)a.Width / b.Width, (double)a.Height / sh)));
+        else k = Math.Min(1, Math.Max(k, Math.Max((double)MinimumSize.Width / b.Width, (double)MinSign / sh)));
+        int w = (int)Math.Round(b.Width * k), s = (int)Math.Round(sh * k), h = s + PanelHeight(w), x = b.X + (b.Width - w) / 2, y;
+        if (b.Right >= a.Right - near) x = b.Right - w; else if (b.Left <= a.Left + near) x = b.Left;
+        if (b.Bottom > a.Bottom) y = b.Y + sh - s; else y = Math.Max(a.Top, Math.Min(b.Y + (b.Height - h) / 2, a.Bottom - h));
+        Bounds = new Rectangle(x, y, w, h); Tick();
     }
+    // กันตัวป้ายโดนแถบตั้งค่าเบียดจนไม่เหลือที่วาดตัวเลข
+    void KeepSign() { int need = PanelHeight(Width) + MinSign; if (!isFull && WindowState == FormWindowState.Normal && Height < need) Height = need; }
+    int dragSign;
+    void Sizing(ref Message m) {
+        var q = (Edges)Marshal.PtrToStructure(m.LParam, typeof(Edges)); int side = m.WParam.ToInt32(), panel = PanelHeight(q.R - q.L);
+        bool top = side == 3 || side == 4 || side == 5; int h = side <= 2 ? dragSign + panel : Math.Max(q.B - q.T, panel + MinSign);
+        if (top) q.T = q.B - h; else q.B = q.T + h;
+        Marshal.StructureToPtr(q, m.LParam, false); m.Result = (IntPtr)1;
+    }
+    struct Edges { public int L, T, R, B; public Edges(int l, int t, int r, int b) { L = l; T = t; R = r; B = b; } }
     protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); if (e.Delta != 0 && S.ClientRectangle.Contains(S.PointToClient(Cursor.Position))) Zoom(e.Delta > 0 ? 1.1 : 1 / 1.1); }
-    protected override void OnResize(EventArgs e) { base.OnResize(e); if (tick != null && tick.Enabled && WindowState != FormWindowState.Minimized) Tick(); }
+    protected override void OnResize(EventArgs e) { base.OnResize(e); if (tick != null && WindowState != FormWindowState.Minimized) Compact(ClientSize.Width); if (tick != null && tick.Enabled && WindowState != FormWindowState.Minimized) Tick(); }
     protected override void OnLoad(EventArgs e) {
         base.OnLoad(e);
-        if (savedSize.Width > 0) { Rectangle a = Screen.FromControl(this).WorkingArea; Size = new Size(Math.Min(savedSize.Width, a.Width), Math.Min(savedSize.Height, a.Height)); Location = new Point(a.X + (a.Width - Width) / 2, a.Y + (a.Height - Height) / 2); }
+        if (saved.Width > 0) {
+            // กลับไปที่เดิม แม้แถบตั้งค่าจะอยู่นอกจอ ขอแค่ตัวป้ายยังอยู่บนจอ
+            Rectangle a = Screen.FromRectangle(saved).WorkingArea; saved.Width = Math.Min(saved.Width, a.Width); saved.Height = Math.Min(saved.Height, a.Height + PanelHeight(saved.Width)); Bounds = saved; KeepSign(); PerformLayout();
+            Rectangle v = Rectangle.Intersect(new Rectangle(Left, Top, Width, S.Height), a);
+            if (v.Width < Width * .6 || v.Height < S.Height * .6) Location = new Point(a.X + (a.Width - Width) / 2, a.Y + Math.Max(0, (a.Height - Height) / 2));
+        } else KeepSign();
     }
     public void Full() {
         SuspendLayout();
@@ -187,10 +231,10 @@ class MainForm : Form {
     }
     void LoadSettings() {
         decimal[] v = { 0, 5, 0, 1, 0 };
-        try { var a = File.ReadAllText(SettingsFile).Trim().Split(' '); for (int i = 0; i < 5; i++) v[i] = int.Parse(a[i]); if (a.Length > 6) savedSize = new Size(int.Parse(a[5]), int.Parse(a[6])); } catch { v = new decimal[] { 0, 5, 0, 1, 0 }; }
+        try { var a = File.ReadAllText(SettingsFile).Trim().Split(' '); for (int i = 0; i < 5; i++) v[i] = int.Parse(a[i]); if (a.Length > 8) saved = new Rectangle(int.Parse(a[7]), int.Parse(a[8]), int.Parse(a[5]), int.Parse(a[6])); } catch { v = new decimal[] { 0, 5, 0, 1, 0 }; }
         for (int i = 0; i < 5; i++) Nums[i].Value = Math.Max(0, Math.Min(Nums[i].Maximum, v[i]));
     }
-    void SaveSettings() { Size z = isFull ? oldBounds.Size : WindowState == FormWindowState.Normal ? Size : RestoreBounds.Size; try { Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile)); File.WriteAllText(SettingsFile, string.Join(" ", Array.ConvertAll(Nums, n => ((int)n.Value).ToString())) + " " + z.Width + " " + z.Height); } catch { } }
+    void SaveSettings() { Rectangle z = isFull ? oldBounds : WindowState == FormWindowState.Normal ? Bounds : RestoreBounds; try { Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile)); File.WriteAllText(SettingsFile, string.Join(" ", Array.ConvertAll(Nums, n => ((int)n.Value).ToString())) + " " + z.Width + " " + z.Height + " " + z.X + " " + z.Y); } catch { } }
 }
 
 static class Program {
