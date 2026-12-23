@@ -13,7 +13,7 @@ html,body{height:100%}
 body{--bg:#0b0f14;--fg:#fff;background:var(--bg);color:var(--fg);font-family:"Leelawadee UI","Noto Sans Thai",Tahoma,sans-serif;display:flex;flex-direction:column;overflow:hidden;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-text-size-adjust:100%}
 #sign{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
 #time{font-family:Arial,Helvetica,sans-serif;font-weight:700;font-variant-numeric:tabular-nums;line-height:1;white-space:nowrap}
-#status{font-size:clamp(20px,5vmin,64px);font-weight:700;margin-bottom:2vmin;min-height:1.5em}
+#status{font-weight:700;line-height:1.5;white-space:nowrap}
 /* กะพริบ 1 รอบต่อวินาที สลับพื้นหลัง ตัวเลขจึงอ่านได้ตลอด */
 body.warn{animation:warn 1s steps(1) infinite}
 body.over{animation:over 1s steps(1) infinite}
@@ -31,7 +31,19 @@ button{font:600 16px inherit;font-family:inherit;padding:10px 16px;border-radius
 button:hover{background:#303b48} #go{background:#1b7f3b;border-color:#1b7f3b;min-width:104px} button:disabled{opacity:.45;cursor:default}
 :focus-visible{outline:3px solid #6cb6ff;outline-offset:2px}
 @media (pointer:coarse){button{min-height:48px} input{min-height:48px;width:68px}}
-#msg{flex-basis:100%;text-align:center;font-size:13px;color:#c3ccd6}
+/* วงล้อหมุนเลือกเวลา ใช้แทนแป้นพิมพ์บนจอสัมผัส */
+#pick{margin:auto;border:1px solid #4a5665;border-radius:16px;background:#161c24;color:#fff;padding:18px 20px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px)}
+#pick::backdrop{background:rgba(0,0,0,.6)}
+#pick h2{font-size:18px;text-align:center;margin-bottom:10px}
+#wheels{display:flex;gap:2px;justify-content:center;position:relative;width:max-content;margin:auto}
+#wheels::before{content:"";position:absolute;left:0;right:0;top:88px;height:44px;border-radius:8px;background:#2c3846}
+.col{flex:none;white-space:nowrap;padding-right:10px;display:flex;align-items:center;position:relative;font-size:16px;color:#c3ccd6}
+.wheel{height:220px;width:68px;overflow-y:scroll;scroll-snap-type:y mandatory;overscroll-behavior:contain;scrollbar-width:none;touch-action:pan-y;-webkit-mask:linear-gradient(transparent,#000 40%,#000 60%,transparent);mask:linear-gradient(transparent,#000 40%,#000 60%,transparent)}
+.wheel::-webkit-scrollbar{display:none} .wheel::before,.wheel::after{content:"";display:block;height:88px}
+.wheel div{height:44px;line-height:44px;scroll-snap-align:center;text-align:center;font:700 26px/44px Arial,sans-serif;color:#fff}
+#pick .btns{justify-content:center;margin-top:16px} #pick button{min-width:110px} #ok{background:#1b7f3b;border-color:#1b7f3b}
+@media (max-height:400px){#pick{padding:8px 20px} #pick h2{margin-bottom:0} #pick .btns{margin-top:6px}}
+#msg{min-height:1.4em;flex-basis:100%;text-align:center;font-size:13px;color:#c3ccd6}
 </style></head>
 <body>
 <main id="sign"><div id="status" role="status"></div><div id="time" role="timer">00:00</div></main>
@@ -40,13 +52,14 @@ button:hover{background:#303b48} #go{background:#1b7f3b;border-color:#1b7f3b;min
     <input id="h" type="number" min="0" max="99" inputmode="numeric" aria-label="ชั่วโมง">ชม. <input id="m" type="number" min="0" max="59" inputmode="numeric" aria-label="นาที">นาที <input id="s" type="number" min="0" max="59" inputmode="numeric" aria-label="วินาที">วิ</div></fieldset>
   <fieldset id="fs2"><legend>เริ่มกระพริบเตือนเมื่อเหลือ</legend><div class="t">
     <input id="wm" type="number" min="0" max="999" inputmode="numeric" aria-label="เตือนเมื่อเหลือ นาที">นาที <input id="ws" type="number" min="0" max="59" inputmode="numeric" aria-label="เตือนเมื่อเหลือ วินาที">วิ</div></fieldset>
-  <div class="btns"><button id="go">เริ่ม</button><button id="reset">ตั้งใหม่</button><button id="minus">−1 นาที</button><button id="plus">+1 นาที</button><button id="full">เต็มจอ</button></div>
+  <div class="btns"><button id="go">Start</button><button id="reset">Reset</button><button id="full">เต็มจอ</button></div>
   <div id="msg"></div>
 </div>
+<dialog id="pick" aria-labelledby="pickT"><h2 id="pickT"></h2><div id="wheels"></div><div class="btns"><button id="cancel">ยกเลิก</button><button id="ok">ตกลง</button></div></dialog>
 <script>
 const $ = id => document.getElementById(id), KEY = 'countdown-sign', F = ['h', 'm', 's', 'wm', 'ws'];
 // left = เวลาที่เหลือ (ms) ตอนหยุด, end = เวลานาฬิกาที่จะครบ ตอนกำลังเดิน
-let st = { h: 0, m: 5, s: 0, wm: 1, ws: 0, started: false, end: null, left: 0 }, lock = null, noWake = false, shownAt = 0, idleT;
+let st = { h: 0, m: 5, s: 0, wm: 1, ws: 0, started: false, end: null, left: 0 }, lock = null, noWake = false, idleT;
 const touch = matchMedia('(pointer:coarse)').matches, standalone = navigator.standalone === true || matchMedia('(display-mode:standalone)').matches;
 try { Object.assign(st, JSON.parse(localStorage.getItem(KEY))); } catch (e) {}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} };
@@ -58,20 +71,25 @@ function fmt(ms) {
   const n = ms > 0 ? Math.ceil(ms / 1000) : Math.floor(-ms / 1000), h = Math.floor(n / 3600);
   return (ms <= 0 && n > 0 ? '−' : '') + (h ? h + ':' : '') + p2(Math.floor(n / 60) % 60) + ':' + p2(n % 60);
 }
-const setText = (e, t) => { if (e.textContent !== t) e.textContent = t; };
+const setText = (e, t) => { if (e.textContent === t) return false; e.textContent = t; return true; };
 function draw() {
   const r = remain(), over = st.started && r <= 0, warn = st.started && !over && r <= warnAt(), t = fmt(r), c = document.body.classList;
   c.toggle('over', over); c.toggle('warn', warn); c.toggle('paused', st.started && !running());
   if ($('time').textContent !== t) { const len = $('time').textContent.length; $('time').textContent = t; if (len !== t.length) size(); }
-  setText($('status'), (over ? 'หมดเวลา' : warn ? 'ใกล้หมดเวลา' : st.started ? 'เหลือเวลา' : 'พร้อมเริ่ม') + (st.started && !running() ? ' (หยุดชั่วคราว)' : ''));
-  setText($('go'), running() ? 'หยุด' : st.started ? 'เดินต่อ' : 'เริ่ม');
-  $('go').disabled = !st.started && !total(); $('minus').disabled = $('plus').disabled = !st.started;
+  if (setText($('status'), (over ? 'หมดเวลา' : warn ? 'ใกล้หมดเวลา' : st.started ? 'เหลือเวลา' : 'พร้อมเริ่ม') + (st.started && !running() ? ' (หยุดชั่วคราว)' : ''))) size();
+  setText($('go'), running() ? 'Stop' : 'Start');
+  $('go').disabled = !st.started && !total();
   F.forEach(f => $(f).disabled = st.started);
-  setText($('msg'), !st.started && !total() ? 'ใส่เวลาก่อนเริ่ม' : !st.started && warnAt() >= total() ? 'เวลาเตือนยาวกว่าหรือเท่ากับเวลาทั้งหมด ป้ายจะกระพริบตั้งแต่เริ่ม' : noWake && running() ? 'เครื่องนี้กันจอดับเองไม่ได้ ให้ตั้งล็อกอัตโนมัติ (Auto-Lock) เป็นไม่เลย' : touch ? 'แตะป้ายเพื่อเรียกแถบปุ่มกลับมา' : 'Spacebar = เริ่ม/หยุด   R = ตั้งใหม่   F = เต็มจอ');
+  setText($('msg'), !st.started && !total() ? 'ใส่เวลาก่อนเริ่ม' : !st.started && warnAt() >= total() ? 'เวลาเตือนยาวกว่าหรือเท่ากับเวลาทั้งหมด ป้ายจะกระพริบตั้งแต่เริ่ม' : noWake && running() ? 'เครื่องนี้กันจอดับเองไม่ได้ ให้ตั้งล็อกอัตโนมัติ (Auto-Lock) เป็นไม่เลย' : touch ? (st.started ? '' : 'แตะช่องเวลาเพื่อหมุนเลือก') : 'Spacebar = Start/Stop   R = Reset   F = เต็มจอ');
 }
 function size() {
-  const e = $('time'), b = $('sign').getBoundingClientRect(); e.style.fontSize = '100px';
-  e.style.fontSize = Math.max(24, Math.min(b.width * .94 / e.offsetWidth * 100, (b.height - $('status').offsetHeight) * .85)) + 'px';
+  const e = $('time'), l = $('status'), css = getComputedStyle($('sign')), n = k => parseFloat(css[k]) || 0;
+  const w = $('sign').clientWidth - n('paddingLeft') - n('paddingRight'), h = $('sign').clientHeight - n('paddingTop');
+  // ข้อความสถานะตัวใหญ่ ถ้ายาวเกินจอให้ย่อลงจนพอดี
+  let f = Math.max(20, Math.min(w * .11, h * .17)); l.style.fontSize = f + 'px';
+  if (l.offsetWidth > w * .94) l.style.fontSize = f * w * .94 / l.offsetWidth + 'px';
+  e.style.fontSize = '100px';
+  e.style.fontSize = Math.max(24, Math.min(w * .94 / e.offsetWidth * 100, (h - l.offsetHeight) * .9)) + 'px';
 }
 // กันจอดับตอนเวลาเดิน
 async function wake() {
@@ -87,29 +105,47 @@ function toggle() {
   save(); draw(); wake(); stir();
 }
 function reset() { st.started = false; st.end = null; st.left = 0; save(); draw(); wake(); stir(); }
-function add(ms) { if (!st.started) return; if (running()) st.end += ms; else st.left += ms; save(); draw(); }
 const root = document.documentElement, enterFull = root.requestFullscreen || root.webkitRequestFullscreen;
 function full() {
   if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
   else if (enterFull) { const p = enterFull.call(root); if (p) p.catch(() => {}); }
 }
 if (!enterFull || standalone) $('full').hidden = true;   // เปิดจากไอคอนหน้าโฮมเต็มจออยู่แล้ว
-// ซ่อนแถบปุ่มเมื่อเวลากำลังเดินและไม่มีการขยับเมาส์ 3 วินาที
+// ในคอม ซ่อนแถบปุ่มเมื่อเวลากำลังเดินและไม่มีการขยับเมาส์ 3 วินาที ส่วน iPad กับมือถือแสดงตลอด
 function stir() {
-  const was = document.body.classList.contains('idle'); document.body.classList.remove('idle'); if (was) { shownAt = Date.now(); size(); }
+  if (touch) return;
+  const was = document.body.classList.contains('idle'); document.body.classList.remove('idle'); if (was) size();
   clearTimeout(idleT); idleT = setTimeout(() => { if (running()) { document.activeElement?.blur(); document.body.classList.add('idle'); size(); } }, 3000);
 }
 F.forEach(f => { $(f).value = st[f];
   $(f).addEventListener('input', () => { st[f] = Math.min(+$(f).max, Math.max(0, Math.floor(+$(f).value || 0))); save(); draw(); });
   $(f).addEventListener('change', () => { $(f).value = st[f]; }); });
-$('go').onclick = toggle; $('reset').onclick = reset; $('plus').onclick = () => add(60000); $('minus').onclick = () => add(-60000); $('full').onclick = full;
+// จอสัมผัส: แตะช่องเวลาแล้วขึ้นวงล้อให้หมุนเลือก แป้นพิมพ์ไม่ขึ้นมา
+const GROUPS = { fs1: ['เวลาทั้งหมด', [['h', 'ชม.', 23], ['m', 'นาที', 59], ['s', 'วิ', 59]]], fs2: ['เริ่มกระพริบเตือนเมื่อเหลือ', [['wm', 'นาที', 120], ['ws', 'วิ', 59]]] }, ROW = 44;
+const at = w => Math.max(0, Math.min(w.children.length - 1, Math.round(w.scrollTop / ROW)));
+function pick(id) {
+  if (st.started) return;
+  $('pickT').textContent = GROUPS[id][0]; $('wheels').replaceChildren();
+  for (const [f, unit, max] of GROUPS[id][1]) {
+    const col = document.createElement('div'), w = document.createElement('div'), top = Math.max(max, st[f]); col.className = 'col'; w.className = 'wheel'; w.dataset.f = f;
+    w.tabIndex = 0; w.setAttribute('role', 'spinbutton'); w.setAttribute('aria-label', $(f).getAttribute('aria-label')); w.setAttribute('aria-valuemin', 0); w.setAttribute('aria-valuemax', top); w.setAttribute('aria-valuenow', st[f]);
+    for (let i = 0; i <= top; i++) { const d = document.createElement('div'); d.textContent = i; w.append(d); }
+    w.addEventListener('scroll', () => w.setAttribute('aria-valuenow', at(w)));
+    w.addEventListener('click', e => { const i = [...w.children].indexOf(e.target); if (i >= 0) w.scrollTo({ top: i * ROW, behavior: 'smooth' }); });
+    w.addEventListener('keydown', e => { const d = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (d) { e.preventDefault(); w.scrollTop = (at(w) + d) * ROW; } });
+    col.append(w, unit); $('wheels').append(col);
+  }
+  $('pick').showModal(); document.querySelectorAll('.wheel').forEach(w => { w.scrollTop = st[w.dataset.f] * ROW; });
+}
+$('cancel').onclick = () => $('pick').close();
+$('ok').onclick = () => { document.querySelectorAll('.wheel').forEach(w => { const f = w.dataset.f; $(f).value = st[f] = at(w); }); $('pick').close(); save(); draw(); };
+if (touch && $('pick').showModal) { F.forEach(f => { $(f).readOnly = true; $(f).inputMode = 'none'; }); for (const id in GROUPS) $(id).addEventListener('click', () => pick(id)); }
+$('go').onclick = toggle; $('reset').onclick = reset; $('full').onclick = full;
 addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.target.tagName === 'INPUT') return;
+  if ($('pick').open || e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.target.tagName === 'INPUT') return;
   if (e.code === 'Space') { e.preventDefault(); if (e.target.tagName === 'BUTTON') e.target.blur(); toggle(); }
   else if (e.code === 'KeyR') reset(); else if (e.code === 'KeyF') full();
 });
-// แตะเพื่อเรียกแถบปุ่ม ต้องไม่ไปโดนปุ่มที่เพิ่งโผล่ขึ้นมาใต้นิ้ว
-addEventListener('click', e => { if (Date.now() - shownAt < 500 && e.detail) { e.preventDefault(); e.stopPropagation(); } }, true);
 addEventListener('pointermove', stir); addEventListener('pointerdown', stir);
 addEventListener('resize', size); document.addEventListener('visibilitychange', () => { draw(); wake(); });
 draw(); size(); wake(); stir(); setInterval(draw, 100);
