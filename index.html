@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="th"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ป้ายจับเวลา</title>
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{--bg:#0b0f14;--fg:#fff;background:var(--bg);color:var(--fg);font-family:"Leelawadee UI","Noto Sans Thai",Tahoma,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+#sign{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+#time{font-family:Arial,Helvetica,sans-serif;font-weight:700;font-variant-numeric:tabular-nums;line-height:1;white-space:nowrap}
+#status{font-size:clamp(20px,5vmin,64px);font-weight:700;margin-bottom:2vmin;min-height:1.5em}
+/* กะพริบ 1 รอบต่อวินาที สลับพื้นหลัง ตัวเลขจึงอ่านได้ตลอด */
+body.warn{animation:warn 1s steps(1) infinite}
+body.over{animation:over 1s steps(1) infinite}
+body.paused{animation-play-state:paused}
+@keyframes warn{0%{background:#ffb000;color:#000}50%{background:#0b0f14;color:#ffb000}}
+@keyframes over{0%{background:#d40000;color:#fff}50%{background:#ffe000;color:#000}}
+#panel{background:#161c24;color:#fff;padding:12px 16px;display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:center;border-top:1px solid #333d49}
+body.idle #panel{display:none} body.idle{cursor:none}
+fieldset{border:0;padding:0;min-width:0} legend{font-size:14px;margin-bottom:4px;color:#c3ccd6}
+.t{display:flex;gap:6px;align-items:center;font-size:14px}
+input{width:62px;font:700 20px Arial,sans-serif;text-align:center;padding:7px 4px;background:#0b0f14;color:#fff;border:1px solid #4a5665;border-radius:6px}
+input:disabled{opacity:.5}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+button{font:600 16px inherit;font-family:inherit;padding:10px 16px;border-radius:6px;border:1px solid #4a5665;background:#232c37;color:#fff}
+button:hover{background:#303b48} #go{background:#1b7f3b;border-color:#1b7f3b;min-width:104px} button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid #6cb6ff;outline-offset:2px}
+#msg{flex-basis:100%;text-align:center;font-size:13px;color:#c3ccd6}
+</style></head>
+<body>
+<main id="sign"><div id="status" role="status"></div><div id="time" role="timer">00:00</div></main>
+<div id="panel">
+  <fieldset id="fs1"><legend>เวลาทั้งหมด</legend><div class="t">
+    <input id="h" type="number" min="0" max="99" inputmode="numeric" aria-label="ชั่วโมง">ชม. <input id="m" type="number" min="0" max="59" inputmode="numeric" aria-label="นาที">นาที <input id="s" type="number" min="0" max="59" inputmode="numeric" aria-label="วินาที">วิ</div></fieldset>
+  <fieldset id="fs2"><legend>เริ่มกระพริบเตือนเมื่อเหลือ</legend><div class="t">
+    <input id="wm" type="number" min="0" max="999" inputmode="numeric" aria-label="เตือนเมื่อเหลือ นาที">นาที <input id="ws" type="number" min="0" max="59" inputmode="numeric" aria-label="เตือนเมื่อเหลือ วินาที">วิ</div></fieldset>
+  <div class="btns"><button id="go">เริ่ม</button><button id="reset">ตั้งใหม่</button><button id="minus">−1 นาที</button><button id="plus">+1 นาที</button><button id="full">เต็มจอ</button></div>
+  <div id="msg"></div>
+</div>
+<script>
+const $ = id => document.getElementById(id), KEY = 'countdown-sign', F = ['h', 'm', 's', 'wm', 'ws'];
+// left = เวลาที่เหลือ (ms) ตอนหยุด, end = เวลานาฬิกาที่จะครบ ตอนกำลังเดิน
+let st = { h: 0, m: 5, s: 0, wm: 1, ws: 0, started: false, end: null, left: 0 }, lock = null, idleT;
+try { Object.assign(st, JSON.parse(localStorage.getItem(KEY))); } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} };
+const total = () => (st.h * 3600 + st.m * 60 + st.s) * 1000, warnAt = () => (st.wm * 60 + st.ws) * 1000;
+const running = () => st.end !== null;
+const remain = () => running() ? st.end - Date.now() : st.started ? st.left : total();
+const p2 = n => String(n).padStart(2, '0');
+function fmt(ms) {
+  const n = ms > 0 ? Math.ceil(ms / 1000) : Math.floor(-ms / 1000), h = Math.floor(n / 3600);
+  return (ms <= 0 && n > 0 ? '−' : '') + (h ? h + ':' : '') + p2(Math.floor(n / 60) % 60) + ':' + p2(n % 60);
+}
+const setText = (e, t) => { if (e.textContent !== t) e.textContent = t; };
+function draw() {
+  const r = remain(), over = st.started && r <= 0, warn = st.started && !over && r <= warnAt(), t = fmt(r), c = document.body.classList;
+  c.toggle('over', over); c.toggle('warn', warn); c.toggle('paused', st.started && !running());
+  if ($('time').textContent !== t) { const len = $('time').textContent.length; $('time').textContent = t; if (len !== t.length) size(); }
+  setText($('status'), (over ? 'หมดเวลา' : warn ? 'ใกล้หมดเวลา' : st.started ? 'เหลือเวลา' : 'พร้อมเริ่ม') + (st.started && !running() ? ' (หยุดชั่วคราว)' : ''));
+  setText($('go'), running() ? 'หยุด' : st.started ? 'เดินต่อ' : 'เริ่ม');
+  $('go').disabled = !st.started && !total(); $('minus').disabled = $('plus').disabled = !st.started;
+  F.forEach(f => $(f).disabled = st.started);
+  setText($('msg'), !st.started && !total() ? 'ใส่เวลาก่อนเริ่ม' : !st.started && warnAt() >= total() ? 'เวลาเตือนยาวกว่าหรือเท่ากับเวลาทั้งหมด ป้ายจะกระพริบตั้งแต่เริ่ม' : 'Spacebar = เริ่ม/หยุด   R = ตั้งใหม่   F = เต็มจอ');
+}
+function size() {
+  const e = $('time'), b = $('sign').getBoundingClientRect(); e.style.fontSize = '100px';
+  e.style.fontSize = Math.max(24, Math.min(b.width * .94 / e.offsetWidth * 100, (b.height - $('status').offsetHeight) * .85)) + 'px';
+}
+async function wake() { try { if (running() && !document.hidden) lock = await navigator.wakeLock.request('screen'); else if (lock) { await lock.release(); lock = null; } } catch (e) {} }
+function toggle() {
+  if (!st.started && !total()) return;
+  if (running()) { st.left = remain(); st.end = null; }
+  else { st.end = Date.now() + remain(); st.started = true; }
+  save(); draw(); wake(); stir();
+}
+function reset() { st.started = false; st.end = null; st.left = 0; save(); draw(); wake(); stir(); }
+function add(ms) { if (!st.started) return; if (running()) st.end += ms; else st.left += ms; save(); draw(); }
+function full() { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {}); }
+// ซ่อนแถบปุ่มเมื่อเวลากำลังเดินและไม่มีการขยับเมาส์ 3 วินาที
+function stir() {
+  const was = document.body.classList.contains('idle'); document.body.classList.remove('idle'); if (was) size();
+  clearTimeout(idleT); idleT = setTimeout(() => { if (running()) { document.activeElement?.blur(); document.body.classList.add('idle'); size(); } }, 3000);
+}
+F.forEach(f => { $(f).value = st[f];
+  $(f).addEventListener('input', () => { st[f] = Math.min(+$(f).max, Math.max(0, Math.floor(+$(f).value || 0))); save(); draw(); });
+  $(f).addEventListener('change', () => { $(f).value = st[f]; }); });
+$('go').onclick = toggle; $('reset').onclick = reset; $('plus').onclick = () => add(60000); $('minus').onclick = () => add(-60000); $('full').onclick = full;
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.target.tagName === 'INPUT') return;
+  if (e.code === 'Space') { e.preventDefault(); if (e.target.tagName === 'BUTTON') e.target.blur(); toggle(); }
+  else if (e.code === 'KeyR') reset(); else if (e.code === 'KeyF') full();
+});
+addEventListener('pointermove', stir); addEventListener('pointerdown', stir);
+addEventListener('resize', size); document.addEventListener('visibilitychange', () => { draw(); wake(); });
+draw(); size(); wake(); stir(); setInterval(draw, 100);
+</script>
+</body></html>
