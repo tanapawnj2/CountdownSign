@@ -26,3 +26,19 @@
 ดับเบิลคลิก `build.bat` ใช้คอมไพเลอร์ C# ของ .NET Framework 4 ที่มากับ Windows
 
 `index.html` เป็นแบบหน้าเว็บที่จับเวลาและกระพริบเหมือนกัน เปิดในเบราว์เซอร์ได้เลย
+
+## ถ้าเปิดโปรแกรมไม่ได้
+
+โปรแกรมใช้ .NET Framework 4.7 ขึ้นไป ซึ่ง Windows 11 และ Windows 10 ตั้งแต่เวอร์ชัน 1703 มีมาให้แล้ว ส่วนใหญ่จึงไม่ต้องลงอะไรเพิ่ม
+
+ถ้าเครื่องไม่มี ให้ติดตั้ง .NET Framework 4.8 จาก Microsoft (เลือกอันใดอันหนึ่ง)
+
+- [ตัวติดตั้งแบบต่อเน็ต](https://dotnet.microsoft.com/en-us/download/dotnet-framework/thank-you/net48-web-installer) ไฟล์เล็ก โหลดส่วนที่เหลือตอนติดตั้ง
+- [ตัวติดตั้งแบบไม่ต้องต่อเน็ต](https://dotnet.microsoft.com/en-us/download/dotnet-framework/thank-you/net48-offline-installer) เหมาะกับเอาไปลงเครื่องที่ไม่มีเน็ต
+- [หน้าดาวน์โหลดทั้งหมด](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48)
+
+Windows 10 ต้องเป็นเวอร์ชัน 1607 ขึ้นไปจึงจะลง 4.8 ได้ ดูเวอร์ชันได้โดยกด Win+R แล้วพิมพ์ `winver`
+
+## สัญญาอนุญาต
+
+[MIT](LICENSE) ใช้ แก้ไข และแจกต่อได้อิสระ
