@@ -9,7 +9,7 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 [assembly: AssemblyTitle("ป้ายจับเวลา")]
 [assembly: AssemblyProduct("ป้ายจับเวลา")]
-[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.0.2.0")]
 
 // ตัวจับเวลา: นับจากนาฬิกาจริง จึงไม่คลาดแม้หน้าจอวาดช้า และเดินต่อเป็นค่าติดลบเมื่อหมดเวลา
 class Countdown {
@@ -27,7 +27,6 @@ class Countdown {
         else { end = Now() + Remaining; Started = Running = true; }
     }
     public void Reset() { Started = Running = false; }
-    public void Add(TimeSpan t) { if (!Started) return; if (Running) end += t; else left += t; }
     public string Text { get {
         double s = Remaining.TotalSeconds; long n = s > 0 ? (long)Math.Ceiling(s) : (long)Math.Floor(-s), h = n / 3600;
         return (s <= 0 && n > 0 ? "\u2212" : "") + (h > 0 ? h + ":" : "") + (n / 60 % 60).ToString("00") + ":" + (n % 60).ToString("00");
@@ -49,19 +48,26 @@ class DarkButton : Button {
 class Sign : Control {
     protected override void WndProc(ref Message m) { if (!MainForm.PassEdge(this, ref m)) base.WndProc(ref m); }
     public string Time = "", Status = "";
+    public bool Wide { get { return Width >= 460 * DeviceDpi / 96; } }
+    public bool Strip { get { return Height >= (Wide ? 180 : 90) * DeviceDpi / 96; } }
     public Sign() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true); SetStyle(ControlStyles.Selectable, false); }
     protected override void OnPaint(PaintEventArgs e) {
         Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         if (Width < 20 || Height < 20 || Time == "") return;
-        float st = Math.Max(12, Math.Min(Width, Height) * .065f), top = st * 1.9f;
+        // เว้นแถวบนไว้ให้ปุ่ม Start/Reset ยกเว้นป้ายกว้างแต่เตี้ย ให้ปุ่มอยู่ข้างข้อความ
+        float dpi = DeviceDpi / 96f, strip = Strip ? 38 * dpi : 0, all = Height - strip;
+        float st = Math.Max(14, Math.Min(Width * .11f, all * .17f)), top = st * 1.7f;
         using (var br = new SolidBrush(ForeColor)) using (var ff = new FontFamily("Arial")) using (var sf = new StringFormat(StringFormat.GenericTypographic))
         using (var a = new GraphicsPath()) using (var p = new GraphicsPath()) {
             // วัดจากเลข 0 เสมอ ตัวเลขจะได้ไม่ขยับไปมาเมื่อเปลี่ยนวินาที
             string mold = System.Text.RegularExpressions.Regex.Replace(Time, "[0-9]", "0");
             a.AddString(mold, ff, (int)FontStyle.Bold, 100, PointF.Empty, sf); p.AddString(Time, ff, (int)FontStyle.Bold, 100, PointF.Empty, sf);
-            RectangleF b = a.GetBounds(); float k = Math.Min(Width * .93f / b.Width, (Height - top) * .86f / b.Height), y = (Height - top - b.Height * k) / 2;
+            RectangleF b = a.GetBounds(); float k = Math.Min(Width * .93f / b.Width, (all - top) * .86f / b.Height), y = strip + (all - top - b.Height * k) / 2;
             using (var m = new Matrix()) { m.Translate((Width - b.Width * k) / 2 - b.X * k, y + top - b.Y * k); m.Scale(k, k); p.Transform(m); }
             g.FillPath(br, p);
+            // ข้อความยาวให้ย่อลงจนพอดี และไม่ทับปุ่มมุมขวาบน
+            float room = !Strip && Wide && y + top / 2 - st / 2 < 40 * dpi ? Width - 300 * dpi : Width * .94f;
+            using (var f = new Font("Leelawadee UI", st, FontStyle.Bold, GraphicsUnit.Pixel)) { float w = g.MeasureString(Status, f).Width; if (w > room) st *= room / w; }
             using (var f = new Font("Leelawadee UI", st, FontStyle.Bold, GraphicsUnit.Pixel)) using (var c = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                 g.DrawString(Status, f, br, new RectangleF(0, y, Width, top), c);
         }
@@ -78,7 +84,7 @@ class MainForm : Form {
     public readonly Sign S = new Sign { Dock = DockStyle.Fill };
     public readonly FlowLayoutPanel P = new Bar { Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = BarColor, ForeColor = Color.White, Padding = new Padding(10, 8, 10, 8) };
     public readonly NumericUpDown H, M, Sec, WM, WS;
-    readonly Button go, reset, minus, plus, full; readonly CheckBox topMost; readonly Label msg, close, min;
+    readonly Button go, reset, full; readonly CheckBox topMost; readonly Label msg, close, min; readonly Button go2, reset2;
     readonly Timer tick = new Timer { Interval = 50 };
     public string SettingsFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CountdownSign", "settings.txt");
     Point lastPos; int lastMove = Environment.TickCount; bool isFull, cursorHidden; Rectangle oldBounds; Rectangle saved;
@@ -90,20 +96,26 @@ class MainForm : Form {
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         Label("เวลาทั้งหมด"); H = Num(99, "ชั่วโมง"); Label("ชม."); M = Num(59, "นาที"); Label("นาที"); Sec = Num(59, "วินาที"); Label("วิ", 22);
         Label("เตือนเมื่อเหลือ"); WM = Num(999, "เตือนเมื่อเหลือ นาที"); Label("นาที"); WS = Num(59, "เตือนเมื่อเหลือ วินาที"); P.SetFlowBreak(Label("วิ"), true);
-        go = Button("เริ่ม", Toggle); go.BackColor = Color.FromArgb(27, 127, 59); reset = Button("ตั้งใหม่", () => { C.Reset(); Tick(); });
-        minus = Button("\u22121 นาที", () => { C.Add(TimeSpan.FromMinutes(-1)); Tick(); }); plus = Button("+1 นาที", () => { C.Add(TimeSpan.FromMinutes(1)); Tick(); }); full = Button("เต็มจอ", Full); Button("ย่อ", () => Zoom(1 / 1.2)); Button("ขยาย", () => Zoom(1.2));
-        topMost = new CheckBox { Text = "อยู่หน้าสุดเสมอ", AutoSize = true, Margin = new Padding(8, 11, 14, 0), TabStop = false }; topMost.CheckedChanged += (o, e) => TopMost = topMost.Checked; P.Controls.Add(topMost);
+        go = Button("Start", Toggle); go.BackColor = Color.FromArgb(27, 127, 59); reset = Button("Reset", () => { C.Reset(); Tick(); });
+        full = Button("เต็มจอ", Full); Button("ย่อ", () => Zoom(1 / 1.2)); Button("ขยาย", () => Zoom(1.2));
+        topMost = new CheckBox { Text = "อยู่หน้าสุดเสมอ", AutoSize = true, Margin = new Padding(8, 11, 14, 0), TabStop = false }; topMost.CheckedChanged += (o, e) => OnTop(); P.Controls.Add(topMost);
         msg = Label(""); msg.ForeColor = Color.FromArgb(195, 204, 214); msg.Margin = new Padding(3, 13, 3, 0);
         Controls.Add(S); Controls.Add(P);
         close = Corner("\u00D7", 1, Close); min = Corner("\u2013", 2, () => WindowState = FormWindowState.Minimized);
+        go2 = TopButton("Start", 0, Toggle); go2.BackColor = go.BackColor; reset2 = TopButton("Reset", 1, () => { C.Reset(); Tick(); });
         var menu = new ContextMenuStrip(); S.ContextMenuStrip = menu; menu.Opening += (o, e) => { e.Cancel = false; menu.Items.Clear();
-            menu.Items.Add(C.Running ? "หยุด" : C.Started ? "เดินต่อ" : "เริ่ม", null, (a, b) => Toggle()); menu.Items.Add("ตั้งใหม่", null, (a, b) => { C.Reset(); Tick(); }); menu.Items.Add("-");
+            menu.Items.Add(C.Running ? "Stop" : "Start", null, (a, b) => Toggle()); menu.Items.Add("Reset", null, (a, b) => { C.Reset(); Tick(); }); menu.Items.Add("-");
             menu.Items.Add("ขยาย", null, (a, b) => Zoom(1.2)); menu.Items.Add("ย่อ", null, (a, b) => Zoom(1 / 1.2)); menu.Items.Add(isFull ? "ออกจากเต็มจอ" : "เต็มจอ", null, (a, b) => Full());
             menu.Items.Add(new ToolStripMenuItem("อยู่หน้าสุดเสมอ", null, (a, b) => topMost.Checked = !topMost.Checked) { Checked = topMost.Checked }); menu.Items.Add("-");
             menu.Items.Add("พับลงแถบงาน", null, (a, b) => WindowState = FormWindowState.Minimized); menu.Items.Add("ปิดโปรแกรม", null, (a, b) => Close()); };
         S.MouseDown += (o, e) => { if (e.Button == MouseButtons.Left && e.Clicks == 2) Full(); else if (e.Button == MouseButtons.Left && !isFull) { ReleaseCapture(); SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); } };   // ลากที่ตัวป้ายเพื่อย้ายหน้าต่าง
         LoadSettings(); foreach (var n in Nums) n.ValueChanged += (o, e) => { Read(); Tick(); };
         Read(); tick.Tick += (o, e) => Tick(); tick.Start(); Tick(); ActiveControl = go;
+    }
+    // ปุ่มมุมซ้ายบน ไว้กดตอนแถบตั้งค่าอยู่นอกจอ
+    Button TopButton(string t, int n, Action a) {
+        var b = new DarkButton { Text = t, Size = new Size(62, 28), Font = new Font("Leelawadee UI", 9.5f), FlatStyle = FlatStyle.Flat, BackColor = Btn, ForeColor = Color.White, TabStop = false, Cursor = Cursors.Hand };
+        b.FlatAppearance.BorderColor = Line; b.Click += (o, e) => a(); S.Controls.Add(b); S.Resize += (o, e) => b.Location = new Point(9 * DeviceDpi / 96 + n * (b.Width + 5), 9 * DeviceDpi / 96); return b;
     }
     // ปุ่มมุมขวาบน แทนแถบชื่อหน้าต่างที่เอาออกไป
     Label Corner(string t, int n, Action a) {
@@ -146,16 +158,37 @@ class MainForm : Form {
         Color bg = over ? (odd ? Yellow : Red) : warn ? (odd ? Dark : Amber) : Dark, fg = over ? (odd ? Color.Black : Color.White) : warn ? (odd ? Amber : Color.Black) : Color.White;
         string st = (!C.Started && C.Total <= TimeSpan.Zero ? "ใส่เวลาก่อนเริ่ม" : over ? "หมดเวลา" : warn ? "ใกล้หมดเวลา" : C.Started ? "เหลือเวลา" : "พร้อมเริ่ม") + (C.Started && !C.Running ? " (หยุดชั่วคราว)" : ""), t = C.Text;
         if (S.Time != t || S.Status != st || S.BackColor != bg) { S.Time = t; S.Status = st; S.BackColor = bg; S.ForeColor = fg; S.Invalidate(); }
-        Set(go, C.Running ? "หยุด" : C.Started ? "เดินต่อ" : "เริ่ม"); go.Enabled = C.Started || C.Total > TimeSpan.Zero; minus.Enabled = plus.Enabled = C.Started; Set(full, isFull ? "ออกจากเต็มจอ" : "เต็มจอ");
+        Set(go, C.Running ? "Stop" : "Start"); go.Enabled = C.Started || C.Total > TimeSpan.Zero; Set(full, isFull ? "ออกจากเต็มจอ" : "เต็มจอ");
         foreach (var n in Nums) if (n.Enabled == C.Started) n.Enabled = !C.Started;
-        Set(msg, !C.Started && C.Total <= TimeSpan.Zero ? "ใส่เวลาก่อนเริ่ม" : !C.Started && C.WarnAt >= C.Total ? "เวลาเตือนไม่น้อยกว่าเวลาทั้งหมด ป้ายจะกระพริบตั้งแต่เริ่ม" : "Spacebar เริ่ม/หยุด   R ตั้งใหม่   F เต็มจอ   + \u2212 หรือล้อเมาส์ ขยาย/ย่อ");
+        Set(msg, !C.Started && C.Total <= TimeSpan.Zero ? "ใส่เวลาก่อนเริ่ม" : !C.Started && C.WarnAt >= C.Total ? "เวลาเตือนไม่น้อยกว่าเวลาทั้งหมด ป้ายจะกระพริบตั้งแต่เริ่ม" : "Spacebar Start/Stop   R Reset   F เต็มจอ   + \u2212 หรือล้อเมาส์ ขยาย/ย่อ");
+        OnTop();
         SetThreadExecutionState(C.Running ? 0x80000003u : 0x80000000u);   // กันจอดับระหว่างจับเวลา
         // ซ่อนแถบปุ่มเมื่อเมาส์ไม่ขยับบนป้าย 3 วินาที ใช้เมาส์บนจออื่นไม่ทำให้แถบโผล่
         Point pos = Cursor.Position; if (pos != lastPos) { lastPos = pos; if (Bounds.Contains(pos)) lastMove = Environment.TickCount; }
         // แถบตั้งค่าซ่อนเฉพาะตอนเต็มจอ ในหน้าต่างปกติต้องอยู่ตลอด ไม่งั้นตัวป้ายจะยืดลงไปแทนที่ แล้วตัวเลขตกขอบจอเมื่อวางป้ายชิดล่าง
         bool idle = C.Running && Environment.TickCount - lastMove > 3000, hide = idle && isFull, corner = !idle && ClientSize.Width >= 300 * DeviceDpi / 96;
         if (P.Visible == hide) P.Visible = !hide; if (close.Visible != corner) close.Visible = min.Visible = corner; if (close.ForeColor != fg) close.ForeColor = min.ForeColor = fg;
+        bool quick = !idle && (S.Wide || S.Strip); if (go2.Visible != quick) go2.Visible = reset2.Visible = quick; Set(go2, go.Text); go2.Enabled = go.Enabled;
         if (hide != cursorHidden) { cursorHidden = hide; if (hide) Cursor.Hide(); else Cursor.Show(); }
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Edges r);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
+    // แถบงานของ Windows อยู่ชั้นหน้าสุดเสมอ และเด้งขึ้นมาทับทุกครั้งที่ถูกคลิก
+    // ถ้าป้ายวางทับแถบงานอยู่ ให้ป้ายขึ้นชั้นหน้าสุดด้วย และดันกลับขึ้นไปเมื่อโดนทับ
+    void OnTop() {
+        if (!IsHandleCreated || !Visible || WindowState == FormWindowState.Minimized) return;
+        bool touch = false, under = false;
+        foreach (string cls in new[] { "Shell_TrayWnd", "Shell_SecondaryTrayWnd" })
+            for (IntPtr t = FindWindowEx(IntPtr.Zero, IntPtr.Zero, cls, null); t != IntPtr.Zero; t = FindWindowEx(IntPtr.Zero, t, cls, null)) {
+                Edges q; if (!IsWindowVisible(t) || !GetWindowRect(t, out q) || !Bounds.IntersectsWith(Rectangle.FromLTRB(q.L, q.T, q.R, q.B))) continue;
+                touch = true; for (IntPtr h = GetWindow(Handle, 3); h != IntPtr.Zero && !under; h = GetWindow(h, 3)) under = h == t;   // 3 = หน้าต่างที่อยู่เหนือขึ้นไป
+            }
+        bool want = topMost.Checked || touch && !isFull;   // เต็มจอไม่บังคับ ไม่งั้นสลับไปโปรแกรมอื่นบนจอเดียวกันไม่ได้
+        if (TopMost != want) TopMost = want;
+        if (want && under) SetWindowPos(Handle, (IntPtr)(-1), 0, 0, 0, 0, 0x13);   // ไม่ย้าย ไม่เปลี่ยนขนาด ไม่แย่งโฟกัส
     }
     static void Set(Control c, string t) { if (c.Text != t) c.Text = t; }
     const int MinSign = 60;   // ความสูงต่ำสุดของตัวป้าย ไม่นับแถบตั้งค่า
@@ -231,10 +264,10 @@ class MainForm : Form {
     }
     void LoadSettings() {
         decimal[] v = { 0, 5, 0, 1, 0 };
-        try { var a = File.ReadAllText(SettingsFile).Trim().Split(' '); for (int i = 0; i < 5; i++) v[i] = int.Parse(a[i]); if (a.Length > 8) saved = new Rectangle(int.Parse(a[7]), int.Parse(a[8]), int.Parse(a[5]), int.Parse(a[6])); } catch { v = new decimal[] { 0, 5, 0, 1, 0 }; }
+        try { var a = File.ReadAllText(SettingsFile).Trim().Split(' '); for (int i = 0; i < 5; i++) v[i] = int.Parse(a[i]); if (a.Length > 8) saved = new Rectangle(int.Parse(a[7]), int.Parse(a[8]), int.Parse(a[5]), int.Parse(a[6])); topMost.Checked = a.Length > 9 && a[9] == "1"; } catch { v = new decimal[] { 0, 5, 0, 1, 0 }; }
         for (int i = 0; i < 5; i++) Nums[i].Value = Math.Max(0, Math.Min(Nums[i].Maximum, v[i]));
     }
-    void SaveSettings() { Rectangle z = isFull ? oldBounds : WindowState == FormWindowState.Normal ? Bounds : RestoreBounds; try { Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile)); File.WriteAllText(SettingsFile, string.Join(" ", Array.ConvertAll(Nums, n => ((int)n.Value).ToString())) + " " + z.Width + " " + z.Height + " " + z.X + " " + z.Y); } catch { } }
+    void SaveSettings() { Rectangle z = isFull ? oldBounds : WindowState == FormWindowState.Normal ? Bounds : RestoreBounds; try { Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile)); File.WriteAllText(SettingsFile, string.Join(" ", Array.ConvertAll(Nums, n => ((int)n.Value).ToString())) + " " + z.Width + " " + z.Height + " " + z.X + " " + z.Y + (topMost.Checked ? " 1" : " 0")); } catch { } }
 }
 
 static class Program {
